@@ -14,7 +14,7 @@
 
 管理页的「更改 PIN」要求输入当前 PIN。忘记时，在计算器长按 **AC → 重置 PIN（验证设备身份）**，通过面容 ID 或设备锁屏密码验证后即可设置新 PIN。重置 PIN 会保留管理列表和现有 App 限制。
 
-1.1.4 / build 15 已通过 [Build IPA 42362404854](https://github.com/KBin-001/hide/actions/runs/42362404854)。下载该运行的 **Calculator-TrollStore** artifact，解压后用 TrollStore 覆盖安装。产物保留 3 天。
+1.1.5 / build 16 已通过 [Build IPA 49777410542](https://github.com/KBin-001/hide/actions/runs/49777410542)。下载该运行的 **Calculator-TrollStore** artifact，解压后用 TrollStore 覆盖安装。产物保留 3 天。
 
 ## 应用目录
 
@@ -65,7 +65,7 @@ git push
 
 ## 手动打包和安装
 
-1. 仓库 → Actions → **Build IPA** → Run workflow → main → Run workflow。
+1. 仓库 → Actions → **Build IPA** → Run workflow → main → 选择 macos-26 或 macos-26-intel → Run workflow。1.1.5 成功运行使用 macos-26-intel。core-tests 仅运行 Swift 核心测试。
 2. 工作流先运行核心行为测试，再编译 `generic/platform=iOS` 的 arm64 Release，临时 ad-hoc 签名，包装 `Payload/Calculator.app`。
 3. 成功后在运行详情底部下载 **Calculator-TrollStore** artifact（保留 **3 天**）。解压外层 artifact ZIP，里面才是 `Calculator.ipa`、`Calculator.ipa.sha256`、`verification.json`。
 4. 将 IPA 传到手机的“文件”，共享到已安装的 TrollStore，选择 Install；后续版本选择覆盖。此 IPA 用于 TrollStore，不是普通签名侧载或 App Store 分发包。
@@ -98,8 +98,8 @@ Get-Content .\Calculator.ipa.sha256
 
 | 验收点 | 当前交付状态 | 证据 |
 |---|---|---|
-| iPhone 编译与产物检查 | 1.1.4 已通过 | 核心测试、模拟器搜索与保存、恢复和改 PIN、arm64 IPA、图标资源与签名校验通过。[Build IPA 成功记录](https://github.com/KBin-001/hide/actions/runs/42362404854) |
-| TrollStore 真机安装并运行 | 1.1.4 待覆盖安装验证 | 用户设备 iPhone 13 Pro / iOS 16.3 |
+| iPhone 编译与产物检查 | 1.1.5 已通过 | 27 项核心测试、模拟器授权后重开（模拟系统回调）、搜索与保存、恢复和改 PIN、arm64 IPA、图标资源与签名校验通过。[Build IPA 成功记录](https://github.com/KBin-001/hide/actions/runs/49777410542) |
+| TrollStore 真机安装并运行 | 1.1.5 待覆盖安装验证 | 用户设备 iPhone 13 Pro / iOS 16.3 |
 | 个人授权、隐藏、恢复、上锁 | 1.0.9 重启后授权成功，QQ 标识隐藏及恢复两轮成功；其他 App 和上锁仍待逐项验证 | 新目录沿用成功的标识路径。[验收记录](docs/VALIDATION.md) |
 
 Actions 对**解压后的实际 IPA**检查：唯一 `Payload/*.app`、显示名和固定 ID、Info.plist 最低系统 16.0、iPhoneOS 平台/iPhone 设备族、arm64 架构、Mach-O iOS 平台及最低版本、codesign 完整性、签名内 Family Controls/Keychain entitlement 和无额外权限。检查失败不上传成功产物。验证报告仍把安装、授权、隐藏效果标为待真机验证。

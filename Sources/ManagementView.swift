@@ -20,7 +20,7 @@ struct ManagementView: View {
     let changePIN: () -> Void
     let exit: () -> Void
     @State private var pickingCatalog = false
-    @State private var showingRecovery = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var addingBundleApp = false
     @State private var bundleName = ""
     @State private var bundleIdentifier = ""
@@ -54,11 +54,6 @@ struct ManagementView: View {
     // Separate opaque return types keep the SwiftUI constraint solver's work bounded.
     private var editorContent: some View {
         presentedContent
-            .alert("连接恢复说明", isPresented: $showingRecovery) {
-                Button("知道了", role: .cancel) { }
-            } message: {
-                Text("1. 长时间无响应时，先导出日志，再从 App 切换器关闭计算器。\n2. 到「设置 → 屏幕使用时间 → 有屏幕使用时间访问权限的 App」，只关闭计算器的权限。撤销会解除计算器施加的限制。\n3. 重开计算器，进入管理页后点一次「连接系统授权」。清空目录记录可用「诊断 → 清空管理列表」。")
-            }
             .alert("清空管理列表？", isPresented: $confirmResetList) {
                 Button("确认清空", role: .destructive) { recoveryAction = .resetList }
                 Button("取消", role: .cancel) { }
@@ -100,7 +95,14 @@ struct ManagementView: View {
     private var navigationContent: some View {
         managementList
             .managementPage()
-            .onAppear { DiagnosticLog.shared.record("management.entered") }
+            .onAppear {
+                DiagnosticLog.shared.record("management.entered")
+                manager.managementDidAppear()
+            }
+            .onDisappear { manager.managementDidDisappear() }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { manager.managementDidAppear() }
+            }
             .task { await manager.loadPolicy() }
             .task(id: recoveryAction) {
                 guard let recoveryAction else { return }
@@ -152,15 +154,17 @@ struct ManagementView: View {
                     }
                 }
                 if manager.requestOutstanding {
-                    if !manager.authorizationTimedOut {
+                    if manager.authorizationTimedOut && manager.canRecheckAuthorization {
+                        Button("重新检查", action: manager.recheckAuthorization)
+                    } else if !manager.authorizationTimedOut {
                         ProgressView(manager.authorizationStageText)
                     }
                 } else if !manager.approved && !manager.authorizationSignatureMissing {
-                    Button("连接系统授权", action: manager.requestAuthorization)
+                    Button(manager.authorizationIssue == nil ? "允许屏幕使用时间访问" : "重试连接",
+                           action: manager.requestAuthorization)
                 }
                 if let issue = manager.authorizationIssue {
                     Text(issue).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
-                    Button("连接恢复说明") { showingRecovery = true }
                     Button("导出授权诊断日志", action: exportDiagnostics).disabled(preparingExport)
                 }
             }

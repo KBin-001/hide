@@ -6,7 +6,7 @@ final class LaunchTests: XCTestCase {
         executionTimeAllowance = 150
         let app = XCUIApplication()
         app.launchEnvironment["CALCULATOR_TEST_SLOW_MANAGED_SETTINGS"] = "1"
-        app.launchArguments += ["-family-controls.previous-approval", "YES"]
+        app.launchEnvironment["CALCULATOR_TEST_AUTHORIZATION"] = "delayedApproval"
         app.launch()
         defer {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -27,20 +27,22 @@ final class LaunchTests: XCTestCase {
         app.buttons["7"].tap(); app.buttons["+"].tap(); app.buttons["3"].tap(); app.buttons["="].tap()
         XCTAssertTrue(app.staticTexts["结果 10"].exists)
         enterManagement(app, pin: pin)
+        XCTAssertTrue(app.buttons["允许屏幕使用时间访问"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(app.buttons["AC"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.navigationBars["App 管理"].exists)
         enterManagement(app, pin: pin)
-
+        let approved = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label ENDSWITH %@", "已授权")).firstMatch
+        app.buttons["允许屏幕使用时间访问"].tap()
+        XCTAssertTrue(approved.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         enterManagement(app, pin: pin)
-        let previousGrant = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "此前已授权，待确认")).firstMatch
-        XCTAssertTrue(previousGrant.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["连接系统授权"].isEnabled,
-                      "Previous approval must leave the cold-launch connection available for a manual attempt")
+        XCTAssertTrue(approved.waitForExistence(timeout: 5),
+                      "After relaunch, a previous grant should reconnect without a manual tap")
+        XCTAssertFalse(app.buttons["允许屏幕使用时间访问"].exists)
         XCTAssertFalse(app.buttons["系统选择器（上锁）"].exists,
                        "Only the Bundle ID catalog should offer new selections")
 

@@ -5,7 +5,7 @@ import FamilyControls
 @MainActor
 final class AppManager: ObservableObject {
     @Published private(set) var bundleEntries: [AppEntry<String>] = []
-    @Published private(set) var authorization: AuthorizationStatus = .notDetermined
+    @Published private(set) var authorization: AuthorizationOutcome = .notDetermined
     @Published private(set) var diagnostic = "在此查看 App 限制提交结果。"
     @Published private(set) var authorizationIssue: String?
     @Published private(set) var requestOutstanding = false
@@ -22,31 +22,63 @@ final class AppManager: ObservableObject {
     private let approvalKey = "family-controls.previous-approval"
     private var authorizationObservation: AnyCancellable?
 
+    private var authorizationCenter: AuthorizationCenter?
+    private var managementVisible = false
+    private var attemptedConnection = false
+
     var approved: Bool { authorization == .approved }
+    var canRecheckAuthorization: Bool { authorizationCenter != nil }
     var authorizationText: String {
         if authorizationSignatureMissing { return "签名缺少权限" }
+        if requestOutstanding { return authorizationTimedOut ? "等待系统响应" : "正在确认" }
         switch authorization {
         case .approved: return "已授权"
         case .denied: return "已拒绝"
-        case .notDetermined: return previouslyApproved ? "此前已授权，待确认" : "未连接"
-        @unknown default: return "未知状态"
+        case .notDetermined: return previouslyApproved ? "待确认" : "未授权"
         }
     }
     private var previouslyApproved: Bool {
         UserDefaults.standard.bool(forKey: approvalKey)
     }
 
-    func requestAuthorization() {
-        guard !authorizationProbe.isPending, !authorizationSignatureMissing else { return }
-        guard UIApplication.shared.applicationState == .active else {
-            authorizationIssue = "请在计算器回到前台后再连接系统授权。"
-            return
+    func managementDidAppear() {
+        managementVisible = true
+        guard UIApplication.shared.applicationState == .active else { return }
+        refreshAuthorization()
+        // The saved flag is only a hint to reconnect once after PIN entry.
+        // Neither a prompt's inactive/active cycle nor a sheet may start a retry loop.
+        if previouslyApproved && !attemptedConnection && authorization == .notDetermined {
+            connectAuthorization(automatic: true)
         }
+    }
+
+    func managementDidDisappear() {
+        managementVisible = false
+    }
+
+    func requestAuthorization() {
+        refreshAuthorization()
+        guard !approved else { return }
+        connectAuthorization(automatic: false)
+    }
+
+    func recheckAuthorization() {
+        refreshAuthorization()
+        if authorizationProbe.isPending {
+            authorizationIssue = authorizationCenter == nil
+                ? "系统授权中心仍未就绪。可以先管理列表，连接后会自动更新。"
+                : "系统还没有返回授权结果。可以先管理列表，收到结果后会自动更新。"
+        }
+    }
+
+    private func connectAuthorization(automatic: Bool) {
+        guard !authorizationProbe.isPending, !authorizationSignatureMissing else { return }
+        guard managementVisible, UIApplication.shared.applicationState == .active else { return }
+        attemptedConnection = true
         let attempt = String(UUID().uuidString.prefix(8))
         let log = DiagnosticLog.shared
-        authorizationIssue = nil
-        authorizationTimedOut = false
-        log.record("auth.\(attempt) started trigger=manual previous_approval=\(previouslyApproved) protected_data_available=\(UIApplication.shared.isProtectedDataAvailable)")
+        let trigger = automatic ? "reconnect" : "manual"
+        log.record("auth.\(attempt) started trigger=\(trigger) previous_approval=\(previouslyApproved) protected_data_available=\(UIApplication.shared.isProtectedDataAvailable)")
         authorizationProbe.onEvent = { [weak self] event in
             guard let self else { return }
             switch event {
@@ -56,28 +88,44 @@ final class AppManager: ObservableObject {
                 self.requestOutstanding = true
                 self.authorizationStageText = stage.rawValue
             case .timedOut(let stage):
-                log.record("auth.\(attempt) stage.deadline.exceeded limit_s=30 stage=\(stage)")
+                log.record("auth.\(attempt) stage.deadline.exceeded limit_s=6 stage=\(stage)")
                 self.authorizationTimedOut = true
-                self.authorizationIssue = "\(stage.rawValue)已等待 30 秒，系统仍在处理。可以继续等待；服务返回后会自动更新。若一直无响应，请查看连接恢复说明。"
+                self.recheckAuthorization()
             case .failed(let error):
                 log.record("auth.\(attempt) ui.error domain=\((error as NSError).domain) code=\((error as NSError).code)")
                 self.authorizationTimedOut = false
                 self.requestOutstanding = false
+                self.refreshAuthorization()
+                if self.approved { return }
                 if error is AuthorizationSigningError {
                     self.authorizationSignatureMissing = true
-                    self.authorizationIssue = "当前安装的签名缺少 Family Controls 权限。需要使用已为此 App ID 开启 Family Controls 的 Apple 开发签名。"
+                    self.authorizationIssue = "当前签名缺少屏幕使用时间权限，请使用具备 Family Controls 权限的签名安装。"
+                } else if error is CancellationError {
+                    self.attemptedConnection = false
+                    self.authorizationIssue = "连接已暂停，请在管理页重试。"
                 } else {
-                    self.authorizationIssue = "个人授权失败\n" + self.describe(error)
+                    self.authorizationIssue = "未能连接屏幕使用时间，请重试。\n\((error as NSError).domain) · \((error as NSError).code)"
                 }
             case .completed(let outcome):
                 log.record("auth.\(attempt) ui.completed outcome=\(outcome)")
                 self.authorizationTimedOut = false
                 self.requestOutstanding = false
                 self.authorizationIssue = nil
+                // Prefer the current value over an older worker snapshot.
+                self.updateAuthorization(self.authorizationCenter.map { Self.outcome($0.authorizationStatus) } ?? outcome)
+                if self.authorization == .notDetermined {
+                    self.authorizationIssue = "系统尚未确认授权，请重试。"
+                }
             }
         }
         authorizationProbe.start { [weak self] report in
-            log.record("auth.\(attempt) worker.started")
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["CALCULATOR_TEST_AUTHORIZATION"] == "delayedApproval" {
+                report(.requesting)
+                try await Task.sleep(nanoseconds: 300_000_000)
+                return .approved
+            }
+            #endif
             let signingState = InstalledSignature.current.familyControls
             log.record("auth.\(attempt) signing.check family_controls=\(signingState.rawValue)")
             guard signingState != .missing else { throw AuthorizationSigningError.missingFamilyControls }
@@ -85,6 +133,9 @@ final class AppManager: ObservableObject {
             log.record("auth.\(attempt) center.shared.begin")
             let center = AuthorizationCenter.shared
             log.record("auth.\(attempt) center.shared.end")
+            let status = try await self?.prepareAuthorization(center)
+            guard let status else { throw CancellationError() }
+            if status == .approved || (automatic && status == .denied) { return status }
             report(.requesting)
             log.record("auth.\(attempt) request.individual.begin")
             do {
@@ -100,35 +151,60 @@ final class AppManager: ObservableObject {
                 throw error
             }
             report(.readingStatus)
-            log.record("auth.\(attempt) status.read.begin")
-            let status = await MainActor.run { [weak self] in
-                let status = center.authorizationStatus
-                self?.updateAuthorization(status)
-                self?.observeAuthorization(center)
-                return status
-            }
-            log.record("auth.\(attempt) status.read.end status=\(status)")
-            switch status {
-            case .approved: return .approved
-            case .denied: return .denied
-            case .notDetermined: return .notDetermined
-            @unknown default: return .notDetermined
-            }
+            let outcome = await MainActor.run { Self.outcome(center.authorizationStatus) }
+            log.record("auth.\(attempt) status.read.end status=\(outcome)")
+            return outcome
         }
+    }
+
+    private static func outcome(_ status: AuthorizationStatus) -> AuthorizationOutcome {
+        if #available(iOS 26.4, *), status == .approvedWithDataAccess { return .approved }
+        switch status {
+        case .approved: return .approved
+        case .denied: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    private func prepareAuthorization(_ center: AuthorizationCenter) throws -> AuthorizationOutcome {
+        authorizationCenter = center
+        observeAuthorization(center)
+        let current = Self.outcome(center.authorizationStatus)
+        DiagnosticLog.shared.record("auth.preflight status=\(current)")
+        guard managementVisible, UIApplication.shared.applicationState == .active else {
+            throw CancellationError()
+        }
+        return current
     }
 
     private func observeAuthorization(_ center: AuthorizationCenter) {
         guard authorizationObservation == nil else { return }
         authorizationObservation = center.$authorizationStatus.dropFirst()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in self?.updateAuthorization(status) }
+            .sink { [weak self] _ in self?.refreshAuthorization() }
     }
 
-    private func updateAuthorization(_ status: AuthorizationStatus) {
+    private func refreshAuthorization() {
+        // Never initialize .shared on the main thread, even during a slow reconnect.
+        guard let center = authorizationCenter else { return }
+        let current = Self.outcome(center.authorizationStatus)
+        let changed = authorization != current
+        updateAuthorization(current)
+        if current == .approved || (changed && current == .denied) {
+            authorizationProbe.resolve(current)
+        }
+    }
+
+    private func updateAuthorization(_ status: AuthorizationOutcome) {
+        guard authorization != status else { return }
         authorization = status
+        authorizationIssue = nil
         UserDefaults.standard.set(approved, forKey: approvalKey)
         DiagnosticLog.shared.record("auth.status.updated status=\(status)")
     }
+
+
     func loadPolicy() async {
         guard !policyReady else { return }
         await perform("load", message: "已读取本地管理记录。") { await policyWorker.load() }

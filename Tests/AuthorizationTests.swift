@@ -13,6 +13,53 @@ private actor DelayedAuthorization {
 
 final class AuthorizationTests: XCTestCase {
     @MainActor
+    func testLiveApprovalEndsWaitAndLateFailureDoesNotBreakNextAttempt() async {
+        let probe = AuthorizationProbe()
+        let oldService = DelayedAuthorization()
+        let newService = DelayedAuthorization()
+        let slow = expectation(description: "Old request is slow")
+        let oldReturned = expectation(description: "Old request returned")
+        let nextSlow = expectation(description: "New request keeps its deadline")
+        let finished = expectation(description: "New request completed")
+        var approvals = 0
+        probe.onEvent = { event in
+            switch event {
+            case .timedOut(.requesting): slow.fulfill()
+            case .timedOut(.initializing): nextSlow.fulfill()
+            case .completed(.approved): approvals += 1
+            case .completed(.denied): finished.fulfill()
+            case .failed: XCTFail("Stale failure reached the UI")
+            default: break
+            }
+        }
+        probe.start(timeoutNanoseconds: 100_000_000) { report in
+            report(.requesting)
+            await oldService.wait()
+            report(.readingStatus)
+            oldReturned.fulfill()
+            throw NSError(domain: "LateFailure", code: 1)
+        }
+        await fulfillment(of: [slow], timeout: 2)
+        probe.resolve(.notDetermined)
+        XCTAssertTrue(probe.isPending)
+        probe.resolve(.approved)
+        probe.resolve(.approved)
+        XCTAssertFalse(probe.isPending)
+        XCTAssertEqual(approvals, 1)
+        XCTAssertTrue(probe.start(timeoutNanoseconds: 200_000_000) { report in
+            report(.initializing)
+            await newService.wait()
+            return .denied
+        })
+        await oldService.release()
+        await fulfillment(of: [oldReturned, nextSlow], timeout: 2, enforceOrder: true)
+        XCTAssertTrue(probe.isPending)
+        await newService.release()
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertFalse(probe.isPending)
+    }
+
+    @MainActor
     func testUnresponsiveServiceTimesOutWithoutJoiningAndRejectsDuplicate() async {
         let probe = AuthorizationProbe()
         let service = DelayedAuthorization()

@@ -26,7 +26,7 @@ set +e
 xcodebuild test -project Calculator.xcodeproj -scheme Calculator \
   -destination "platform=iOS Simulator,id=$device_id" -parallel-testing-enabled NO \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
-  -maximum-test-execution-time-allowance 150 \
+  -maximum-test-execution-time-allowance 360 \
   -derivedDataPath build/UITestDerivedData -resultBundlePath build/ui-results.xcresult \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- 2>&1 | tee build/ui-build.log
 build_status=${PIPESTATUS[0]}

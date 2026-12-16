@@ -161,12 +161,9 @@ final class AppManager: ObservableObject {
         #if compiler(>=6.3)
         if #available(iOS 26.4, *), status == .approvedWithDataAccess { return .approved }
         #endif
-        switch status {
-        case .approved: return .approved
-        case .denied: return .denied
-        case .notDetermined: return .notDetermined
-        @unknown default: return .notDetermined
-        }
+        if status == .approved { return .approved }
+        if status == .denied { return .denied }
+        return .notDetermined
     }
 
     private func prepareAuthorization(_ center: AuthorizationCenter) throws -> AuthorizationOutcome {

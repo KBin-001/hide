@@ -3,7 +3,8 @@ import XCTest
 final class LaunchTests: XCTestCase {
     func testPINReentryAndExitWhileRestoreIsSlow() throws {
         continueAfterFailure = false
-        executionTimeAllowance = 150
+        // The Intel simulator takes over three minutes for the complete PIN/relaunch flow.
+        executionTimeAllowance = 360
         let app = XCUIApplication()
         app.launchEnvironment["CALCULATOR_TEST_SLOW_MANAGED_SETTINGS"] = "1"
         app.launchEnvironment["CALCULATOR_TEST_AUTHORIZATION"] = "delayedApproval"

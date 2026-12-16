@@ -8,6 +8,7 @@ on:
         default: macos-26
         options:
           - macos-26
+          - macos-26-intel
           - macos-15
           - core-tests
 permissions:
@@ -22,7 +23,7 @@ jobs:
       - run: swift --version && swift test
   build:
     if: inputs.target != 'core-tests'
-    runs-on: ${{ inputs.target == 'macos-15' && 'macos-15' || 'macos-26' }}
+    runs-on: ${{ inputs.target || 'macos-26' }}
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: ${{ inputs.target == 'macos-15' && '/Applications/Xcode_26.3.app/Contents/Developer' || '/Applications/Xcode_26.4.1.app/Contents/Developer' }}

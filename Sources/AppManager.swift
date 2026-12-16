@@ -158,7 +158,9 @@ final class AppManager: ObservableObject {
     }
 
     private static func outcome(_ status: AuthorizationStatus) -> AuthorizationOutcome {
+        #if compiler(>=6.3)
         if #available(iOS 26.4, *), status == .approvedWithDataAccess { return .approved }
+        #endif
         switch status {
         case .approved: return .approved
         case .denied: return .denied

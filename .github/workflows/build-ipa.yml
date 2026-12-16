@@ -1,14 +1,31 @@
 name: Build IPA
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Build environment or standalone core tests
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
+          - core-tests
 permissions:
   contents: read
 jobs:
+  core:
+    if: inputs.target == 'core-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version && swift test
   build:
-    runs-on: macos-26
+    if: inputs.target != 'core-tests'
+    runs-on: ${{ inputs.target == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      DEVELOPER_DIR: ${{ inputs.target == 'macos-15' && '/Applications/Xcode_26.3.app/Contents/Developer' || '/Applications/Xcode_26.4.1.app/Contents/Developer' }}
     steps:
       - uses: actions/checkout@v4
       - name: Record toolchain
